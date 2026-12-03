@@ -12,7 +12,7 @@ enum Plot {
     Empty,
 }
 
-use Plot::Tree;
+use Plot::Empty;
 
 impl From<char> for Plot {
     fn from(value: char) -> Self {
@@ -34,26 +34,11 @@ impl Forest {
 
     /// Iterator over all horizontal coordinate pairs
     fn iter(&self) -> IterForest {
-        // find the first left Tree
-        for (idx, plot) in self.0[0].iter().enumerate() {
-            match plot {
-                Plot::Tree => {
-                    return IterForest {
-                        forest: self,
-                        left: Coordinate { x: idx, y: 0 },
-                        right: None,
-                    };
-                }
-                Plot::Empty => continue,
-            }
-        }
         IterForest {
             forest: self,
             left: Coordinate { x: 0, y: 0 },
-            right: Some(Coordinate {
-                x: self.0[0].len() - 1,
-                y: 0,
-            }),
+            right: None,
+            progress_left: true,
         }
     }
 }
@@ -62,18 +47,45 @@ struct IterForest<'a> {
     forest: &'a Forest,
     left: Coordinate,
     right: Option<Coordinate>,
+    progress_left: bool,
 }
 
 impl Iterator for IterForest<'_> {
     type Item = (Coordinate, Coordinate);
 
     fn next(&mut self) -> Option<Self::Item> {
-        let max_width = self.forest.0[self.left.y].len() - 1;
-        // println!("{:?}:{:?}", self.left, self.right);
+        let max_height = self.forest.0.len() - 1;
+
+        // println!("{}: {:?}:{:?}", self.progress_left, self.left, self.right);
         // sleep(Duration::from_secs(1));
         // First see which pointer we are progressing
-        match self.right {
-            None => {
+        match (self.progress_left, self.right) {
+            (true, _) => {
+                // progress left
+                self.right = None;
+                for (idx, plot) in self.forest.0[self.left.y][self.left.x..].iter().enumerate() {
+                    match plot {
+                        Plot::Tree => {
+                            // found a new left
+                            self.progress_left = false;
+                            self.left.x += idx;
+                            return self.next();
+                        }
+                        Plot::Empty => continue,
+                    }
+                }
+                // End of the row, we can continue to the next
+                if self.left.y + 1 > max_height {
+                    // End of the forest
+                    return None;
+                }
+                self.left = Coordinate {
+                    x: 0,
+                    y: self.left.y + 1,
+                };
+                self.next()
+            }
+            (false, None) => {
                 // we only have a left, find the first right
                 for (idx, plot) in self.forest.0[self.left.y][self.left.x + 1..]
                     .iter()
@@ -92,93 +104,47 @@ impl Iterator for IterForest<'_> {
                         Plot::Empty => continue,
                     }
                 }
-                // We reached the end of the row, which means there is nothing on this row
-                // for either left or right, put both pointers on the last element so we advance to the
-                // next row
-                self.left = Coordinate {
-                    x: max_width,
-                    y: self.left.y,
-                };
-                self.right = Some(Coordinate {
-                    x: max_width,
-                    y: self.left.y,
-                });
+                // We reached the end of the row, right should continue on the next row
+                if self.left.y + 1 > max_height {
+                    // End of the forest
+                    return None;
+                } else {
+                    self.right = Some(Coordinate {
+                        // this skips the plot straight down
+                        x: self.left.x,
+                        y: self.left.y + 1,
+                    });
+                }
                 self.next()
             }
-            Some(right) if right.x < max_width => {
-                // There is already a right and it's not at the end of the row, we can progress right
-                for (idx, plot) in self.forest.0[self.left.y][right.x + 1..].iter().enumerate() {
+            (false, Some(right)) => {
+                // There is already a right we should progress
+                for (idx, plot) in self.forest.0[right.y][right.x + 1..].iter().enumerate() {
                     match plot {
                         Plot::Tree => {
                             // We found a Tree on the same row, update the right pointer and return
                             self.right = Some(Coordinate {
                                 x: right.x + 1 + idx,
-                                y: self.left.y,
+                                y: right.y,
                             });
+                            // Yield the pair
                             return Some((self.left, self.right.unwrap()));
                         }
                         Plot::Empty => continue,
                     }
                 }
-                // We reached the end of the row with right, which means we can progress left
-                self.right = Some(Coordinate {
-                    x: max_width,
-                    y: self.left.y,
-                });
-                self.next()
-            }
-            Some(_) if self.left.x < max_width => {
-                // right is at the end of the row, left is not, progress left
-                self.right = None;
-                for (idx, plot) in self.forest.0[self.left.y][self.left.x + 1..]
-                    .iter()
-                    .enumerate()
-                {
-                    match plot {
-                        Plot::Tree => {
-                            self.left.x = self.left.x + 1 + idx;
-                            return self.next();
-                        }
-                        Plot::Empty => continue,
-                    }
+                // We reached the end of the row with right, progress to the next row
+                if right.y + 1 > max_height {
+                    // End of the forste for right, progress left
+                    self.progress_left = true;
+                    self.left.x += 1;
+                    self.right = None;
+                } else {
+                    self.right = Some(Coordinate {
+                        x: self.left.x,
+                        y: right.y + 1,
+                    });
                 }
-                // End of the row, we can continue to the next
-                self.left = Coordinate {
-                    x: max_width,
-                    y: self.left.y,
-                };
-                self.right = Some(Coordinate {
-                    x: max_width,
-                    y: self.left.y,
-                });
-                self.next()
-            }
-            _ => {
-                // Both left and right are at the end of the row, progress to the next row
-                self.left.y += 1;
-                if self.left.y >= self.forest.0.len() {
-                    // we have handled the last row, stop iteration
-                    return None;
-                }
-                for (idx, plot) in self.forest.0[self.left.y].iter().enumerate() {
-                    match plot {
-                        Plot::Tree => {
-                            self.right = None;
-                            self.left.x = idx;
-                            return self.next();
-                        }
-                        Plot::Empty => continue,
-                    }
-                }
-                // empty row, progress to the next
-                self.left = Coordinate {
-                    x: max_width,
-                    y: self.left.y,
-                };
-                self.right = Some(Coordinate {
-                    x: max_width,
-                    y: self.left.y,
-                });
                 self.next()
             }
         }
@@ -192,9 +158,28 @@ struct Coordinate {
 }
 
 impl Coordinate {
-    /// Return the horizontal distance between self and other
-    fn distance(&self, other: Coordinate) -> usize {
-        other.x - self.x
+    /// Return the coordinates for the two plots to check
+    fn distance(&self, other: Coordinate) -> Option<(Coordinate, Coordinate)> {
+        // self: top left
+        // other: top right
+        let x_offset = other.x - self.x;
+        let y_offset = other.y - self.y;
+        if self.x >= y_offset && other.x >= y_offset {
+            Some((
+                // bottom left
+                Coordinate {
+                    x: self.x - y_offset,
+                    y: self.y + x_offset,
+                },
+                // bottom right
+                Coordinate {
+                    x: other.x - y_offset,
+                    y: other.y + x_offset,
+                },
+            ))
+        } else {
+            None
+        }
     }
 }
 
@@ -242,32 +227,37 @@ fn read_file() -> impl Iterator<Item = char> {
 
 fn check_for_square(forest: &Forest, left: Coordinate, right: Coordinate) -> bool {
     // expect a Tree at this distance vertically of both coordinates
-    let distance = left.distance(right);
-    matches!(
-        (forest.plot(left + distance), forest.plot(right + distance)),
-        (Plot::Tree, Plot::Tree)
-    )
+    let max_y = forest.0.len() - 1;
+    if let Some((bot_left, bot_right)) = left.distance(right) {
+        // println!("Bottom: {:?}:{:?}", bot_left, bot_right);
+        if bot_left.y > max_y || bot_right.y > max_y {
+            return false;
+        }
+        matches!(
+            (forest.plot(bot_left), forest.plot(bot_right)),
+            (Plot::Tree, Plot::Tree)
+        )
+    } else {
+        false
+    }
 }
 
 fn main() {
     let forest = parse_input(read_file());
-    //     let inp = r#"#####
-    // #####
-    // #####
-    // #####
-    // #####"#
+    //     let inp = r#"#######
+    // #######
+    // #######
+    // #######
+    // #######
+    // #######
+    // #######"#
     //         .bytes()
     //         .map(|b| b.into());
     //     let forest = parse_input(inp);
 
-    let max_y = forest.0.len() - 1;
-
     let mut count = 0;
     for (left, right) in forest.iter() {
-        let distance = left.distance(right);
-        if left.y + distance > max_y {
-            continue;
-        }
+        // println!("Yield: {:?}:{:?}", left, right);
         if check_for_square(&forest, left, right) {
             count += 1;
         }
