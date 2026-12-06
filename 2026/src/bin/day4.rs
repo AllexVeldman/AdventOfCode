@@ -1,7 +1,7 @@
 use std::{
     collections::HashSet,
     fs::File,
-    io::{BufRead, BufReader},
+    io::{BufRead, BufReader, Read},
 };
 
 #[derive(Debug, Copy, Clone, Hash, PartialEq, Eq)]
@@ -25,7 +25,7 @@ impl From<u8> for Elem {
             b'b' => Elem::B,
             b'v' => Elem::V,
             b'?' => Elem::Unknown,
-            _ => panic!("invalid input"),
+            b => panic!("invalid input: {}", char::from(b)),
         }
     }
 }
@@ -66,12 +66,23 @@ fn parse_input() -> impl Iterator<Item = Vec<Elem>> {
         .map(|line| line.unwrap().bytes().map(Elem::from).collect())
 }
 
+fn parse_input_part2() -> impl Iterator<Item = Elem> {
+    let f = File::open("day4.txt").unwrap();
+    BufReader::new(f)
+        .bytes()
+        .filter(|b| b.as_ref().unwrap() != &b'\n')
+        .map(|b| Elem::from(b.unwrap()))
+}
+
 fn main() {
     let mut price = 0;
     for line in parse_input() {
         price += solve(&line);
     }
     println!("Price: {price}");
+
+    price = solve(&parse_input_part2().collect::<Vec<_>>());
+    println!("Price Part 2: {price}");
 }
 
 #[cfg(test)]
