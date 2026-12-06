@@ -92,8 +92,12 @@ fn parse(input: &str) -> Vec<Operation> {
 
 /// Apply a list of operations starting with 0
 fn apply(ops: &[Operation]) -> usize {
-    println!("{ops:?}");
-    ops.iter().fold(0, |acc, op| op.apply(acc))
+    // println!("{ops:?}");
+    ops.iter().fold(0, |acc, op| {
+        let res = op.apply(acc);
+        // check for 4 digits max
+        if res / 10000 == 0 { res } else { acc }
+    })
 }
 
 /// Return the possible permutations of a max length
@@ -104,14 +108,13 @@ fn permutations(ops: Vec<Operation>) {
         let inp = vec![*op];
         add_results(&mut results, inp, &ops);
     }
-    println!("{results:?}");
     println!("{}", results.iter().sum::<usize>());
 }
 
 fn add_results(results: &mut HashSet<usize>, input: Vec<Operation>, ops: &Vec<Operation>) {
     for perm in IterOps::new(input, ops) {
-        results.insert(apply(&perm));
-        if perm.len() < 3 {
+        let out = apply(&perm);
+        if results.insert(out) {
             add_results(results, perm, ops);
         }
     }
@@ -119,6 +122,7 @@ fn add_results(results: &mut HashSet<usize>, input: Vec<Operation>, ops: &Vec<Op
 
 fn main() {
     let inp = "[6] [*8] [9] [oct] [bksp] [*9] [/3] [0->5] [1->9]";
+    // let inp = "[9] [*9] [/2] [1->9] [oct] [bksp]";
     permutations(parse(inp));
 }
 
