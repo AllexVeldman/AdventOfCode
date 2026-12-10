@@ -34,7 +34,14 @@ enum Inst {
         offset: [isize; 2],
         from: String,
     },
-    Between([String; 2]),
+    Between {
+        lhs: String,
+        rhs: String,
+        // target is 1/fraction between lhs and rhs, starting from lhs
+        // by default this is 2, so halve-way between them.
+        // When two `Between` are chained, this is 3, so a third of the way.
+        fraction: usize,
+    },
     /// node is `source` mirrored over `mirror`
     Mirrored {
         source: String,
@@ -55,13 +62,13 @@ impl From<&str> for Inst {
 impl Inst {
     fn resolve(&self, treasure_map: &HashMap<String, Node>) -> Resolve {
         match self {
-            Inst::Between([lhs, rhs]) => match (
+            Inst::Between { lhs, rhs, fraction } => match (
                 treasure_map.get(lhs).unwrap(),
                 treasure_map.get(rhs).unwrap(),
             ) {
                 (Node::Resolved(lhs), Node::Resolved(rhs)) => {
-                    let diff_0 = (lhs.0[0] - rhs.0[0]) / 2;
-                    let diff_1 = (lhs.0[1] - rhs.0[1]) / 2;
+                    let diff_0 = (lhs.0[0] - rhs.0[0]) / *fraction as isize;
+                    let diff_1 = (lhs.0[1] - rhs.0[1]) / *fraction as isize;
                     let coo = Coo([rhs.0[0] + diff_0, rhs.0[1] + diff_1]);
                     Resolve::Resolved(coo)
                 }
@@ -108,7 +115,7 @@ impl Inst {
                     from: key.to_string(),
                 },
             )],
-            Inst::Between([lhs, rhs]) => vec![
+            Inst::Between { lhs, rhs, fraction } if *fraction == 2 => vec![
                 (
                     lhs.to_string(),
                     Inst::Mirrored {
@@ -127,6 +134,45 @@ impl Inst {
             _ => panic!("Input does not contain mirrored lines"),
         }
     }
+
+    /// Try to combine two instructions into a single
+    ///
+    /// - Two Between with 2 overlapping keys -> single between with fraction=3
+    ///   `A -> B -> C -> D`:
+    ///   `<key> between A and C + C between B and D` == `<key> at 1/3 between A and D`
+    ///
+    /// Might not need this one:
+    /// - Two offset with a shared key -> single offset
+    ///   `<key> is +10,-3 from B` + `B is -3,+5 from C` == `<key> is +7,+2 from C`
+    fn combine(&self, key: &str, treasure_map: &HashMap<String, Node>) -> Option<Inst> {
+        if let Inst::Between { lhs, rhs, fraction } = self {
+            // see if we have a rhs = Between{<key>, ..}
+            if let Node::Relative(insts) = &treasure_map[rhs] {
+                for inst in insts {
+                    match inst {
+                        Inst::Between {
+                            lhs: lhs2,
+                            rhs: rhs2,
+                            fraction: fraction2,
+                        } if lhs2 == key => {
+                            println!("found combinable Between");
+                            return Some(Inst::Between {
+                                lhs: lhs.to_string(),
+                                rhs: rhs2.to_string(),
+                                fraction: fraction + 1,
+                            });
+                        }
+                        _ => (),
+                    }
+                }
+                None
+            } else {
+                None
+            }
+        } else {
+            None
+        }
+    }
 }
 
 /// parse "is between A and B"
@@ -136,7 +182,11 @@ fn parse_between(value: &str) -> Inst {
         .unwrap()
         .split_once(" and ")
         .expect("Valid nodes");
-    Inst::Between([lhs.to_string(), rhs.to_string()])
+    Inst::Between {
+        lhs: lhs.to_string(),
+        rhs: rhs.to_string(),
+        fraction: 2,
+    }
 }
 
 /// parse "is x,y from A"
@@ -226,10 +276,8 @@ fn parse_line(line: &str) -> Vec<(String, Node)> {
 fn find_treasure(treasure_map: &mut HashMap<String, Node>, start: &str) -> Coo {
     let mut queue = VecDeque::from([start.to_string()]);
 
-    let mut resolved = HashMap::new();
-
     while let Some(node) = queue.pop_front() {
-        println!("{node}");
+        // print!("{node}\r");
         // sleep(Duration::from_millis(50));
         match &treasure_map[&node] {
             Node::Resolved(_) => continue,
@@ -240,17 +288,28 @@ fn find_treasure(treasure_map: &mut HashMap<String, Node>, start: &str) -> Coo {
                     match inst.resolve(treasure_map) {
                         Resolve::Resolved(res) => {
                             coo = Some(res);
+                            break;
                         }
                         Resolve::Needs(items) => {
                             needs.extend(items);
                         }
                     }
+                    if let Some(inst) = inst.combine(&node, treasure_map) {
+                        match inst.resolve(treasure_map) {
+                            Resolve::Resolved(res) => {
+                                coo = Some(res);
+                                break;
+                            }
+                            Resolve::Needs(items) => {
+                                needs.extend(items);
+                            }
+                        }
+                    };
                 }
                 if let Some(coo) = coo {
                     if node == start {
                         return coo;
                     }
-                    resolved.insert(node.clone(), coo);
                     treasure_map.insert(node, Node::Resolved(coo));
                 } else {
                     if !queue.contains(&node) {
@@ -304,8 +363,8 @@ fn part2() {
 }
 
 fn main() {
-    // part1();
-    part2()
+    part1();
+    // part2()
 }
 
 #[cfg(test)]
